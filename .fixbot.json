@@ -1,0 +1,7 @@
+{
+  "tests": {
+    "runOn": "github-actions",
+    "workflow": "fixbot-ios-tests.yml",
+    "artifact": "fixbot-test-results"
+  }
+}

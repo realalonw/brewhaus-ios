@@ -1,0 +1,50 @@
+# fixbot runs this repo's iOS tests here, on its own fixbot/ branches, and reads the results itself.
+# It's read-only on purpose: code that fixbot's AI wrote runs in this workflow before anyone reviews it,
+# so the workflow gets no secrets, a token that can only read the repo, and a checkout that doesn't keep
+# that token. fixbot refuses to run it if any of that changes. You can also start it from the Actions tab.
+name: fixbot iOS tests
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test on an iPhone simulator
+        env:
+          PICK_IPHONE: |
+            import json, re, sys
+            devices = json.load(sys.stdin)["devices"]
+            def version(runtime):
+                m = re.search(r"iOS-(\d+)-(\d+)", runtime)
+                return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+            for runtime in sorted((r for r in devices if ".iOS-" in r), key=version, reverse=True):
+                for d in devices[runtime]:
+                    if d.get("isAvailable", True) and d["name"].startswith("iPhone"):
+                        print(d["udid"])
+                        sys.exit(0)
+            sys.exit("No iPhone simulator is available on this runner.")
+        run: |
+          udid=$(xcrun simctl list devices available --json | python3 -c "$PICK_IPHONE")
+          echo "Testing on simulator $udid"
+          xcodebuild test -project 'Brewhaus.xcodeproj' -scheme 'Brewhaus' \
+            -destination "platform=iOS Simulator,id=$udid" \
+            -resultBundlePath "$RUNNER_TEMP/TestResults.xcresult" \
+            -skipMacroValidation -skipPackagePluginValidation
+      - name: Export the test report
+        if: always()
+        continue-on-error: true
+        run: xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/TestResults.xcresult" > "$RUNNER_TEMP/test-results.json"
+      - name: Upload the test report for fixbot
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: fixbot-test-results
+          path: ${{ runner.temp }}/test-results.json
+          retention-days: 7
